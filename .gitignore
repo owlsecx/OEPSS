@@ -1,0 +1,8 @@
+# compiled binary
+/OEPSS
+
+# build output
+dist/
+build/
+*.test
+*.out
