@@ -9,11 +9,11 @@ FIRST EPSS · CISA KEV · CVSS · SLA Buckets · Exposure · History · Grade</p
   <img src="https://img.shields.io/badge/License-GPL--3.0-0a0a0a?style=flat-square&labelColor=b30000"/>
   <img src="https://img.shields.io/badge/Go-1.22%2B-0a0a0a?style=flat-square&labelColor=b30000"/>
   <img src="https://img.shields.io/badge/OwlSec-Toolkit-0a0a0a?style=flat-square&labelColor=b30000"/>
-  <img src="https://img.shields.io/badge/Version-1.1-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/Version-1.0-0a0a0a?style=flat-square&labelColor=b30000"/>
 </p>
 
 <p align="center">
-  <a href="https://github.com/owlsecx/OEPSS/releases/tag/v1.1"><b>⬇️ Download v1.1</b></a> ·
+  <a href="https://github.com/owlsecx/OEPSS/releases/tag/v1.0"><b>⬇️ Download v1.0</b></a> ·
   <a href="https://owlsec.org"><b>owlsec.org</b></a>
 </p>
 
@@ -86,7 +86,7 @@ when I have no network. That is OEPSS.
 ## 📥 Install / Download
 
 **Prebuilt Linux x86-64 binary** — download `OEPSS` from the
-[v1.1 release](https://github.com/owlsecx/OEPSS/releases/tag/v1.1):
+[v1.0 release](https://github.com/owlsecx/OEPSS/releases/tag/v1.0):
 
 ```bash
 chmod +x OEPSS
