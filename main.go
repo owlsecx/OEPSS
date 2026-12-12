@@ -9,7 +9,7 @@
 //	probability + percentile, CISA KEV (known exploited) overrides, CVSS
 //	impact, policy buckets with SLAs, backlog exposure (expected number of
 //	exploited CVEs, P(any)), 30-day EPSS history and threshold tuning
-//	(coverage / efficiency against KEV). v1.1: CycloneDX / SPDX SBOM input
+//	(coverage / efficiency against KEV). Also: CycloneDX / SPDX SBOM input
 //	with VEX, asset context (--assets), scan diffs (--diff) and a
 //	self-contained HTML report. Works offline from embedded
 //	snapshots; --update / --fetch pull live data from FIRST and CISA.
@@ -35,7 +35,7 @@ const TAGLINE = "EPSS Exploit Prioritizer"
 
 const SUBLINE = "EPSS · KEV · SBOM/VEX · Asset Context · Diff · Exposure · HTML"
 
-const VERSION = "1.1"
+const VERSION = "1.0"
 
 const AUTHOR = "khaled.s.haddad"
 
