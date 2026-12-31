@@ -35,6 +35,7 @@ func init() {
 		{"Export last result", "txt · md · json · csv · sarif · html", uiExport},
 		{"Run demo", "synthetic scanner export", uiDemo},
 		{"Self-test", "engine regression suite", uiSelfTest},
+		{"Accepted CVEs", "known exceptions with an end date", uiAccept},
 	}
 }
 
@@ -148,15 +149,7 @@ func uiFetch() {
 	}
 	okMsg(fmt.Sprintf("FIRST returned scores for %d of %d CVEs (scores dated %s)", n, len(in), epssDate))
 	if len(lastRows) > 0 {
-		var again []cveInput
-		for _, r := range lastRows {
-			cv := r.CVSS
-			if r.CVSSSource != "input" {
-				cv = -1
-			}
-			again = append(again, cveInput{CVE: r.CVE, CVSS: cv, Count: r.Count})
-		}
-		lastRows = prioritize(again, "priority")
+		lastRows = prioritize(rowInputs(lastRows), "priority")
 		info("last result re-ranked with the new scores")
 	}
 }
@@ -348,9 +341,9 @@ func uiTrend() {
 func uiPolicy() {
 	sectionHeader("Remediation Policy")
 	table([]string{"BUCKET", "TRIGGER", "SLA"}, [][]string{
-		{bucketColor(BucketActNow), fmt.Sprintf("KEV=%v · EPSS ≥ %.3g · pct ≥ %.0f", pol.KEVActNow, pol.ActEPSS, pol.ActPct*100), "24-48 hours"},
-		{bucketColor(BucketUrgent), fmt.Sprintf("EPSS ≥ %.3g · pct ≥ %.0f", pol.UrgEPSS, pol.UrgPct*100), "7 days"},
-		{bucketColor(BucketScheduled), fmt.Sprintf("EPSS ≥ %.3g · pct ≥ %.0f", pol.SchEPSS, pol.SchPct*100), "30 days"},
+		{bucketColor(BucketActNow), fmt.Sprintf("KEV=%v · EPSS ≥ %.3g · pct ≥ %s", pol.KEVActNow, pol.ActEPSS, pctNum(pol.ActPct)), "24-48 hours"},
+		{bucketColor(BucketUrgent), fmt.Sprintf("EPSS ≥ %.3g · pct ≥ %s", pol.UrgEPSS, pctNum(pol.UrgPct)), "7 days"},
+		{bucketColor(BucketScheduled), fmt.Sprintf("EPSS ≥ %.3g · pct ≥ %s", pol.SchEPSS, pctNum(pol.SchPct)), "30 days"},
 		{bucketColor(BucketDeferred), "below all thresholds", "opportunistic"},
 		{bucketColor(BucketUnknown), "no EPSS score", "fetch / update"},
 	})
@@ -368,11 +361,7 @@ func uiPolicy() {
 	pol = p
 	okMsg("policy set: " + policyString(pol))
 	if len(lastRows) > 0 {
-		for i := range lastRows {
-			r := &lastRows[i]
-			r.Bucket, r.Reason = pol.bucket(r.EPSS, r.Percentile, r.Known, r.KEV)
-		}
-		sortRows(lastRows, "priority")
+		lastRows = prioritize(rowInputs(lastRows), "priority")
 		info("last result re-bucketed")
 	}
 }
@@ -408,12 +397,12 @@ func uiDiff() {
 	if o == "" || n == "" {
 		return
 	}
-	oldRows, ol, err := loadSide([]string{o}, "")
+	oldRows, ol, err := loadSide([]string{o}, "", false)
 	if err != nil {
 		errMsg(err.Error())
 		return
 	}
-	newRows, nl, err := loadSide([]string{n}, "")
+	newRows, nl, err := loadSide([]string{n}, "", false)
 	if err != nil {
 		errMsg(err.Error())
 		return
@@ -447,6 +436,47 @@ func uiAssets() {
 			return
 		}
 		okMsg(fmt.Sprintf("%d asset rule(s) loaded — applied to the next prioritisation", n))
+	}
+}
+
+func uiAccept() {
+	sectionHeader("Accepted CVEs")
+	if len(acceptedCVEs) > 0 {
+		var ids []string
+		for id := range acceptedCVEs {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		var tr [][]string
+		for _, id := range ids {
+			a := acceptedCVEs[id]
+			tr = append(tr, []string{id, map[bool]string{true: "no end date", false: a.Expires}[a.Expires == ""], a.Reason})
+		}
+		table([]string{"CVE", "UNTIL", "REASON"}, tr)
+		fmt.Println()
+	}
+	info(`file format: [{"cve": "CVE-2024-1234", "reason": "...", "expires": "2027-03-31"}]`)
+	p := prompt("accept file (blank = keep, - = clear)")
+	switch p {
+	case "":
+		return
+	case "-":
+		acceptedCVEs = map[string]acceptEntry{}
+		okMsg("accepted CVEs cleared")
+	default:
+		n, expired, err := loadAccepted(p)
+		if err != nil {
+			errMsg(err.Error())
+			return
+		}
+		okMsg(fmt.Sprintf("%d accepted CVE(s) loaded", n))
+		if len(expired) > 0 {
+			warnMsg("acceptance has run out, counted again: " + strings.Join(expired, ", "))
+		}
+	}
+	if len(lastRows) > 0 {
+		lastRows = prioritize(rowInputs(lastRows), "priority")
+		info("last result ranked again")
 	}
 }
 

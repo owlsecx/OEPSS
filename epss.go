@@ -26,6 +26,20 @@ func maybeGunzip(data []byte) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(zr, 512<<20))
 }
 
+func validScores(epss, pct float64) bool {
+	return epss >= 0 && epss <= 1 && pct >= 0 && pct <= 1
+}
+
+// mergeSource records that newer scores were added on top of the loaded data.
+func mergeSource(name, date string) {
+	if !strings.Contains(epssSource, name) {
+		epssSource += " + " + name
+	}
+	if date != "" && !strings.Contains(epssDate, date) {
+		epssDate += " + " + date
+	}
+}
+
 // loadEPSSCSV parses the official EPSS CSV:
 //
 //	#model_version:v2025.03.14,score_date:2026-10-30T00:00:00+0000
@@ -64,7 +78,7 @@ func loadEPSSCSV(data []byte, into map[string]epssEntry) (n int, date, model str
 		}
 		e, err1 := strconv.ParseFloat(strings.TrimSpace(f[1]), 64)
 		p, err2 := strconv.ParseFloat(strings.TrimSpace(f[2]), 64)
-		if err1 != nil || err2 != nil {
+		if err1 != nil || err2 != nil || !validScores(e, p) {
 			continue
 		}
 		into[cve] = epssEntry{cve, e, p}
@@ -100,7 +114,7 @@ func loadEPSSJSON(data []byte, into map[string]epssEntry) (int, string, error) {
 		e, err1 := strconv.ParseFloat(d.EPSS, 64)
 		p, err2 := strconv.ParseFloat(d.Percentile, 64)
 		cve := normCVE(d.CVE)
-		if err1 != nil || err2 != nil || cve == "" {
+		if err1 != nil || err2 != nil || cve == "" || !validScores(e, p) {
 			continue
 		}
 		into[cve] = epssEntry{cve, e, p}
@@ -124,8 +138,11 @@ func loadEPSSFile(path string) (int, error) {
 	}
 	if t := bytes.TrimSpace(data); len(t) > 0 && t[0] == '{' {
 		n, date, err := loadEPSSJSON(data, epssDB)
-		if err == nil && n > 0 {
-			epssSource, epssDate = filepath.Base(path), date
+		if err == nil && n == 0 {
+			err = errors.New("no EPSS scores found in the JSON file (expected the FIRST API format)")
+		}
+		if err == nil {
+			mergeSource(filepath.Base(path), date)
 		}
 		return n, err
 	}
@@ -140,14 +157,16 @@ func loadEPSSFile(path string) (int, error) {
 	// a full daily file replaces the snapshot; a partial one is merged
 	if n > 100000 {
 		epssDB = fresh
+		epssSource = filepath.Base(path)
+		if date != "" {
+			epssDate = date
+		}
 	} else {
 		for k, v := range fresh {
 			epssDB[k] = v
 		}
+		mergeSource(filepath.Base(path), date)
 	}
-	epssSource, epssModel = filepath.Base(path), model
-	if date != "" {
-		epssDate = date
-	}
+	epssModel = model
 	return n, nil
 }

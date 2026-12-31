@@ -99,11 +99,18 @@ func parsePolicy(s string) (policy, error) {
 		}
 		k = strings.ToLower(strings.TrimSpace(k))
 		if k == "kev" {
-			p.KEVActNow = v == "on" || v == "1" || v == "true"
+			switch strings.ToLower(strings.TrimSpace(v)) {
+			case "on", "1", "true", "yes":
+				p.KEVActNow = true
+			case "off", "0", "false", "no":
+				p.KEVActNow = false
+			default:
+				return p, fmt.Errorf("policy kev=%s: want on or off", v)
+			}
 			continue
 		}
 		f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
-		if err != nil || f < 0 || f > 1 {
+		if err != nil || !(f >= 0 && f <= 1) {
 			return p, fmt.Errorf("policy %s=%s: want a number in 0..1", k, v)
 		}
 		switch k {
@@ -129,6 +136,16 @@ func parsePolicy(s string) (policy, error) {
 	return p, nil
 }
 
+// thrStr / pctNum print a threshold as it is, never rounded to another value.
+func thrStr(f float64) string {
+	if s := strconv.FormatFloat(f, 'f', -1, 64); len(s) > 4 {
+		return s
+	}
+	return fmt.Sprintf("%.2f", f)
+}
+
+func pctNum(f float64) string { return fmt.Sprintf("%.6g", f*100) }
+
 func (p policy) bucket(epss, pct float64, known, kev bool) (string, string) {
 	if kev && p.KEVActNow {
 		return BucketActNow, "CISA KEV (known exploited)"
@@ -138,17 +155,17 @@ func (p policy) bucket(epss, pct float64, known, kev bool) (string, string) {
 	}
 	switch {
 	case epss >= p.ActEPSS:
-		return BucketActNow, fmt.Sprintf("EPSS ≥ %.2f", p.ActEPSS)
+		return BucketActNow, "EPSS ≥ " + thrStr(p.ActEPSS)
 	case pct >= p.ActPct:
-		return BucketActNow, fmt.Sprintf("percentile ≥ %.0f%%", p.ActPct*100)
+		return BucketActNow, "percentile ≥ " + pctNum(p.ActPct) + "%"
 	case epss >= p.UrgEPSS:
-		return BucketUrgent, fmt.Sprintf("EPSS ≥ %.2f", p.UrgEPSS)
+		return BucketUrgent, "EPSS ≥ " + thrStr(p.UrgEPSS)
 	case pct >= p.UrgPct:
-		return BucketUrgent, fmt.Sprintf("percentile ≥ %.0f%%", p.UrgPct*100)
+		return BucketUrgent, "percentile ≥ " + pctNum(p.UrgPct) + "%"
 	case epss >= p.SchEPSS:
-		return BucketScheduled, fmt.Sprintf("EPSS ≥ %.2f", p.SchEPSS)
+		return BucketScheduled, "EPSS ≥ " + thrStr(p.SchEPSS)
 	case pct >= p.SchPct:
-		return BucketScheduled, fmt.Sprintf("percentile ≥ %.0f%%", p.SchPct*100)
+		return BucketScheduled, "percentile ≥ " + pctNum(p.SchPct) + "%"
 	}
 	return BucketDeferred, "below all thresholds"
 }

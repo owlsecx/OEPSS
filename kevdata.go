@@ -1795,13 +1795,17 @@ var (
 	kevVersion = kevSnapshotVersion
 )
 
-func init() {
+func init() { kevDB = embeddedKEV() }
+
+func embeddedKEV() map[string]kevEntry {
+	m := make(map[string]kevEntry, len(kevSnapshot))
 	for _, s := range kevSnapshot {
 		f := strings.SplitN(s, "|", 6)
 		if len(f) == 6 {
-			kevDB[f[0]] = kevEntry{CVE: f[0], Added: f[1], Due: f[2], Ransomware: f[3] == "K", Vendor: f[4], Product: f[5]}
+			m[f[0]] = kevEntry{CVE: f[0], Added: f[1], Due: f[2], Ransomware: f[3] == "K", Vendor: f[4], Product: f[5]}
 		}
 	}
+	return m
 }
 
 // loadKEVJSON parses the official CISA known_exploited_vulnerabilities.json.
@@ -1830,6 +1834,9 @@ func loadKEVJSON(data []byte) (map[string]kevEntry, string, error) {
 			m[c] = kevEntry{CVE: c, Added: v.Added, Due: v.Due, Vendor: v.Vendor, Product: v.Product,
 				Name: v.Name, Ransomware: strings.EqualFold(v.Ransomware, "Known")}
 		}
+	}
+	if len(m) == 0 {
+		return nil, "", errors.New("not a CISA KEV catalog (no valid CVE ids)")
 	}
 	return m, doc.CatalogVersion, nil
 }

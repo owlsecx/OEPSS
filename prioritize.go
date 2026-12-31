@@ -31,6 +31,7 @@ type priorityRow struct {
 	Asset      string   `json:"asset,omitempty"`     // matched --assets rule
 	AssetAdj   int      `json:"asset_adj,omitempty"` // bucket steps it moved
 	VEX        string   `json:"vex,omitempty"`       // SBOM analysis state
+	Accepted   string   `json:"accepted,omitempty"`  // reason from --accept
 	tokens     []string
 }
 
@@ -75,6 +76,10 @@ func prioritize(inputs []cveInput, mode string) []priorityRow {
 		r.Risk = combinedRisk(r.EPSS, r.CVSS)
 		r.Bucket, r.Reason = pol.bucket(r.EPSS, r.Percentile, r.Known, r.KEV)
 		applyAsset(&r)
+		if a, ok := acceptedCVEs[r.CVE]; ok {
+			r.Accepted = a.String()
+			r.Reason = "accepted: " + r.Accepted + " · " + r.Reason
+		}
 		if vexClosed(r.VEX) {
 			r.Reason = "VEX " + r.VEX + " · " + r.Reason
 		}
@@ -100,8 +105,8 @@ func sortRows(rows []priorityRow, mode string) {
 			return a.CVE < b.CVE
 		}
 		// "priority": open before VEX-closed, bucket, KEV ransomware, risk, EPSS
-		if vexClosed(a.VEX) != vexClosed(b.VEX) {
-			return !vexClosed(a.VEX)
+		if a.closed() != b.closed() {
+			return !a.closed()
 		}
 		if bucketRank[a.Bucket] != bucketRank[b.Bucket] {
 			return bucketRank[a.Bucket] > bucketRank[b.Bucket]
@@ -127,10 +132,22 @@ var sortModes = map[string]bool{"priority": true, "epss": true, "percentile": tr
 type exposure struct {
 	Total, Known, KEV, Ransomware int
 	VEXClosed                     int `json:",omitempty"`
+	Accepted                      int `json:",omitempty"`
 	Expected, PAny                float64
 	Buckets                       map[string]int
 	Score                         int
 	Grade                         string
+}
+
+// gradeNone: not one open CVE has an EPSS score, so there is nothing to grade.
+const gradeNone = "N/A"
+
+// scoreStr is the note printed beside the grade.
+func (ex exposure) scoreStr() string {
+	if ex.Grade == gradeNone {
+		return "no scored CVEs"
+	}
+	return fmt.Sprintf("score %d/100", ex.Score)
 }
 
 func computeExposure(rows []priorityRow) exposure {
@@ -139,6 +156,10 @@ func computeExposure(rows []priorityRow) exposure {
 	for _, r := range rows {
 		if vexClosed(r.VEX) {
 			ex.VEXClosed++
+			continue
+		}
+		if r.Accepted != "" {
+			ex.Accepted++
 			continue
 		}
 		ex.Buckets[r.Bucket]++
@@ -159,6 +180,8 @@ func computeExposure(rows []priorityRow) exposure {
 	switch {
 	case ex.KEV > 0:
 		ex.Grade = "F"
+	case ex.Known == 0 && ex.Total > ex.VEXClosed+ex.Accepted:
+		ex.Grade = gradeNone
 	case ex.PAny < 0.01:
 		ex.Grade = "A+"
 	case ex.PAny < 0.05:
@@ -172,7 +195,7 @@ func computeExposure(rows []priorityRow) exposure {
 	default:
 		ex.Grade = "F"
 	}
-	if ex.KEV > 0 {
+	if ex.KEV > 0 || ex.Grade == gradeNone {
 		ex.Score = 0
 	}
 	return ex
@@ -188,6 +211,8 @@ func gradeColor(g string) string {
 		return col(g, YLW+B)
 	case "D":
 		return col(g, OR+B)
+	case gradeNone:
+		return col(g, DIM)
 	}
 	return col(g, R+B)
 }

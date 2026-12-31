@@ -9,7 +9,7 @@
 //	probability + percentile, CISA KEV (known exploited) overrides, CVSS
 //	impact, policy buckets with SLAs, backlog exposure (expected number of
 //	exploited CVEs, P(any)), 30-day EPSS history and threshold tuning
-//	(coverage / efficiency against KEV). Also: CycloneDX / SPDX SBOM input
+//	(coverage / efficiency against KEV). CycloneDX / SPDX SBOM input
 //	with VEX, asset context (--assets), scan diffs (--diff) and a
 //	self-contained HTML report. Works offline from embedded
 //	snapshots; --update / --fetch pull live data from FIRST and CISA.
@@ -35,7 +35,7 @@ const TAGLINE = "EPSS Exploit Prioritizer"
 
 const SUBLINE = "EPSS · KEV · SBOM/VEX · Asset Context · Diff · Exposure · HTML"
 
-const VERSION = "1.0"
+const VERSION = "2.0.0"
 
 const AUTHOR = "khaled.s.haddad"
 
@@ -59,8 +59,8 @@ func usage() {
   OEPSS [flags] [FILE ...]
 
   FILE may be anything that mentions CVE ids: plain lists, "CVE,cvss" CSV,
-  Trivy / Grype / Nessus exports, CycloneDX / SPDX SBOMs (with VEX),
-  advisories. "-" reads stdin. CVSS scores on the same line are picked up.
+  Trivy / Grype JSON, Nessus .nessus / CSV, CycloneDX JSON / XML (with VEX),
+  SPDX JSON, advisories. "-" reads stdin. CVSS scores on the same line are picked up.
   With no input the interactive TUI starts.
 
 INPUT & DATA:
@@ -86,6 +86,10 @@ CONTEXT & COMPARISON:
   --assets FILE      Asset context: "pattern,criticality,exposure" per line
                      criticality low|medium|high|critical · exposure isolated|internal|internet
                      matched against hosts / images / packages; moves buckets ±2
+  --accept FILE      Accepted CVEs, a JSON list; they stay listed but leave the
+                     exposure figures and the exit code until they expire:
+                     [{"cve": "CVE-2024-1234", "reason": "not reachable, WAF rule 12",
+                       "expires": "2027-03-31"}]
   --diff OLD         Compare OLD (a saved --format json report keeps its old
                      scores, or any input) with the current input: new, fixed,
                      escalated, newly-KEV, EPSS movers
@@ -110,6 +114,7 @@ EXAMPLES:
   OEPSS sbom.cdx.json --assets assets.csv --format html --output report.html
   OEPSS scan.json --format json --output week44.json
   OEPSS --diff week43.json week44.json
+  OEPSS scan.nessus --accept accepted.json --format html --output report.html
 `)
 }
 
@@ -130,8 +135,60 @@ func parseInterleaved(fs *flag.FlagSet, args []string) ([]string, error) {
 }
 
 func fatal(err error) {
+	msgW = os.Stderr
 	errMsg(err.Error())
 	os.Exit(1)
+}
+
+// readInput reads a file, or stdin for "-".
+func readInput(path string) ([]byte, error) {
+	if path == "-" {
+		return io.ReadAll(os.Stdin)
+	}
+	return os.ReadFile(path)
+}
+
+// fetchMissing scores the CVEs absent from the loaded data via the FIRST API.
+func fetchMissing(in []cveInput) {
+	var missing []string
+	for _, c := range in {
+		if _, ok := lookupEPSS(c.CVE); !ok {
+			missing = append(missing, c.CVE)
+		}
+	}
+	if len(missing) == 0 {
+		return
+	}
+	n, err := fetchEPSS(missing)
+	if err != nil {
+		warnMsg("fetch: " + err.Error())
+	}
+	fmt.Fprintf(os.Stderr, "# FIRST API scored %d of %d unknown CVEs\n", n, len(missing))
+}
+
+// checkFlags rejects combinations that would otherwise be ignored silently.
+func checkFlags(set map[string]bool, top, kevRecent int, format string) error {
+	if set["offline"] && (set["fetch"] || set["update"] || set["history"]) {
+		return errors.New("--offline cannot be combined with --fetch, --update or --history")
+	}
+	if set["top"] && top <= 0 || set["kev-recent"] && kevRecent <= 0 {
+		return errors.New("--top and --kev-recent need a number above 0")
+	}
+	if !set["format"] && !set["output"] {
+		return nil
+	}
+	if set["history"] {
+		if format != "json" {
+			return errors.New("--history can only be exported with --format json")
+		}
+		return nil
+	}
+	for _, v := range []string{"top", "kev-recent", "tune", "distribution", "trend"} {
+		if set[v] {
+			return fmt.Errorf("--%s prints to the screen only (no --format / --output)", v)
+		}
+	}
+	return nil
 }
 
 func main() {
@@ -160,6 +217,7 @@ func main() {
 	fVersion := fs.Bool("version", false, "")
 	fAssets := fs.String("assets", "", "")
 	fDiff := fs.String("diff", "", "")
+	fAccept := fs.String("accept", "", "")
 	files, err := parseInterleaved(fs, os.Args[1:])
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -175,6 +233,12 @@ func main() {
 			os.Exit(1)
 		}
 		return
+	}
+	msgW = os.Stderr
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if err := checkFlags(set, *fTop, *fKEVRecent, *fFormat); err != nil {
+		fatal(err)
 	}
 	if !*fOffline && !*fUpdate {
 		if err := loadCache(false); err != nil {
@@ -222,20 +286,31 @@ func main() {
 		}
 		fmt.Fprintf(os.Stderr, "# loaded %d asset rules\n", n)
 	}
+	if *fAccept != "" {
+		n, expired, err := loadAccepted(*fAccept)
+		if err != nil {
+			fatal(err)
+		}
+		fmt.Fprintf(os.Stderr, "# %d accepted CVE(s)\n", n)
+		if len(expired) > 0 {
+			warnMsg("acceptance has run out, counted again: " + strings.Join(expired, ", "))
+		}
+	}
 	if *fDiff != "" {
 		if len(files) == 0 && *fCVE == "" {
 			fatal(errors.New("--diff OLD needs the new scan as FILE or --cve"))
 		}
-		oldRows, oldLabel, err := loadSide([]string{*fDiff}, "")
+		oldRows, oldLabel, err := loadSide([]string{*fDiff}, "", *fFetch)
 		if err != nil {
 			fatal(err)
 		}
-		newRows, newLabel, err := loadSide(files, *fCVE)
+		newRows, newLabel, err := loadSide(files, *fCVE, *fFetch)
 		if err != nil {
 			fatal(err)
 		}
 		d := diffScans(oldRows, newRows, oldLabel, newLabel)
 		if *fFormat == "" && *fOutput == "" {
+			msgW = os.Stdout
 			banner()
 			printDiff(d, *fLimit)
 		} else {
@@ -253,6 +328,7 @@ func main() {
 		return
 	}
 
+	msgW = os.Stdout
 	switch {
 	case *fHistory != "":
 		c := normCVE(*fHistory)
@@ -265,7 +341,9 @@ func main() {
 		}
 		if *fFormat == "json" {
 			b, _ := json.MarshalIndent(map[string]any{"cve": c, "history": pts}, "", "  ")
-			writeOut(string(b)+"\n", *fOutput)
+			if err := writeOut(string(b)+"\n", *fOutput); err != nil {
+				fatal(err)
+			}
 			return
 		}
 		printHistory(c, pts)
@@ -296,6 +374,7 @@ func main() {
 		uiTrend()
 		return
 	}
+	msgW = os.Stderr
 
 	var rep Report
 	if *fDemo {
@@ -303,12 +382,7 @@ func main() {
 	} else {
 		sets := [][]cveInput{extractCVEs(strings.ReplaceAll(*fCVE, ",", " "))}
 		for _, f := range files {
-			var data []byte
-			if f == "-" {
-				data, err = io.ReadAll(os.Stdin)
-			} else {
-				data, err = os.ReadFile(f)
-			}
+			data, err := readInput(f)
 			if err != nil {
 				fatal(err)
 			}
@@ -323,23 +397,12 @@ func main() {
 				printDataSources()
 				return
 			}
+			msgW = os.Stdout
 			mainMenu()
 			return
 		}
 		if *fFetch {
-			var missing []string
-			for _, c := range in {
-				if _, ok := lookupEPSS(c.CVE); !ok {
-					missing = append(missing, c.CVE)
-				}
-			}
-			if len(missing) > 0 {
-				n, err := fetchEPSS(missing)
-				if err != nil {
-					warnMsg("fetch: " + err.Error())
-				}
-				fmt.Fprintf(os.Stderr, "# FIRST API scored %d of %d unknown CVEs\n", n, len(missing))
-			}
+			fetchMissing(in)
 		}
 		target := strings.Join(files, ", ")
 		if *fCVE != "" {
@@ -352,6 +415,7 @@ func main() {
 	}
 
 	if *fFormat == "" && *fOutput == "" {
+		msgW = os.Stdout
 		banner()
 		sectionHeader("Prioritised CVEs — " + rep.Target)
 		printDataSources()

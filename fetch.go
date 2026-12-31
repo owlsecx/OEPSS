@@ -63,11 +63,8 @@ func fetchEPSS(cves []string) (int, error) {
 			return got, err
 		}
 		got += n
-		if date != "" {
-			epssDate = date
-			if !strings.Contains(epssSource, "FIRST API") {
-				epssSource += " + FIRST API"
-			}
+		if n > 0 {
+			mergeSource("FIRST API", date)
 		}
 	}
 	return got, nil
@@ -128,6 +125,15 @@ func cacheDir() string {
 	return filepath.Join(d, "owl", "oepss")
 }
 
+// writeCache replaces a cache file in one step, never leaving half a file.
+func writeCache(path string, data []byte) error {
+	tmp := path + ".part"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
 // updateCache downloads the daily EPSS file and the KEV catalog into the cache.
 func updateCache() error {
 	dir := cacheDir()
@@ -139,7 +145,16 @@ func updateCache() error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "epss_scores-current.csv.gz"), ep, 0o644); err != nil {
+	csvData, err := maybeGunzip(ep)
+	if err != nil {
+		return err
+	}
+	if n, _, _, err := loadEPSSCSV(csvData, map[string]epssEntry{}); err != nil {
+		return err
+	} else if n == 0 {
+		return errors.New(epssURL + ": the answer is not an EPSS file (cache left unchanged)")
+	}
+	if err := writeCache(filepath.Join(dir, "epss_scores-current.csv.gz"), ep); err != nil {
 		return err
 	}
 	okMsg(fmt.Sprintf("EPSS file: %.1f MB", float64(len(ep))/(1<<20)))
@@ -151,7 +166,7 @@ func updateCache() error {
 	if _, _, err := loadKEVJSON(kv); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "known_exploited_vulnerabilities.json"), kv, 0o644); err != nil {
+	if err := writeCache(filepath.Join(dir, "known_exploited_vulnerabilities.json"), kv); err != nil {
 		return err
 	}
 	okMsg(fmt.Sprintf("KEV catalog: %.1f MB", float64(len(kv))/(1<<20)))

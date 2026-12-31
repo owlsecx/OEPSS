@@ -4,7 +4,6 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,17 +34,17 @@ type diffReport struct {
 }
 
 // change kinds, most important first
-var diffOrder = []string{"newly-kev", "new", "escalated", "epss-up", "de-escalated", "epss-down", "vex-closed", "fixed"}
+var diffOrder = []string{"newly-kev", "new", "escalated", "epss-up", "de-escalated", "epss-down", "vex-closed", "accepted", "fixed"}
 
 var diffColor = map[string]string{"newly-kev": R + B, "new": OR, "escalated": R, "epss-up": YLW,
-	"de-escalated": GRN, "epss-down": GRN, "vex-closed": GRN, "fixed": GRN + B}
+	"de-escalated": GRN, "epss-down": GRN, "vex-closed": GRN, "accepted": GRN, "fixed": GRN + B}
 
 // loadSide reads one side of a diff. A saved OEPSS JSON report keeps the
 // scores it was produced with (that is what makes a diff over time mean
 // something); any other input is scored against the data loaded now.
-func loadSide(paths []string, cves string) ([]priorityRow, string, error) {
+func loadSide(paths []string, cves string, fetch bool) ([]priorityRow, string, error) {
 	if len(paths) == 1 && cves == "" {
-		data, err := os.ReadFile(paths[0])
+		data, err := readInput(paths[0])
 		if err != nil {
 			return nil, "", err
 		}
@@ -53,10 +52,11 @@ func loadSide(paths []string, cves string) ([]priorityRow, string, error) {
 		if json.Unmarshal(data, &rep) == nil && rep.Tool == APPNAME && rep.Rows != nil {
 			return rep.Rows, fmt.Sprintf("%s (report %s, EPSS %s)", paths[0], rep.Generated[:min(10, len(rep.Generated))], rep.EPSSDate), nil
 		}
+		return scoreSide(extractAny(data), paths[0], fetch)
 	}
 	sets := [][]cveInput{extractCVEs(strings.ReplaceAll(cves, ",", " "))}
 	for _, p := range paths {
-		data, err := os.ReadFile(p)
+		data, err := readInput(p)
 		if err != nil {
 			return nil, "", err
 		}
@@ -66,7 +66,17 @@ func loadSide(paths []string, cves string) ([]priorityRow, string, error) {
 	if cves != "" {
 		label = strings.TrimPrefix(label+", --cve", ", ")
 	}
-	return prioritize(mergeInputs(sets...), "priority"), label + " (scored now)", nil
+	return scoreSide(mergeInputs(sets...), label, fetch)
+}
+
+func scoreSide(in []cveInput, label string, fetch bool) ([]priorityRow, string, error) {
+	if len(in) == 0 {
+		warnMsg("no CVE ids found in " + label + " — check that it is a complete scan")
+	}
+	if fetch {
+		fetchMissing(in)
+	}
+	return prioritize(in, "priority"), label + " (scored now)", nil
 }
 
 const epssMove = 0.05 // EPSS change worth reporting when the bucket is unchanged
@@ -88,10 +98,18 @@ func diffScans(oldRows, newRows []priorityRow, oldLabel, newLabel string) diffRe
 		switch {
 		case !ok:
 			ch = "new"
-		case vexClosed(n.VEX) && !vexClosed(o.VEX):
+		case vexClosed(n.VEX) && !o.closed():
 			ch = "vex-closed"
+		case n.Accepted != "" && !o.closed():
+			ch = "accepted"
+		case n.closed():
+			// closed in both scans
+		case o.closed():
+			ch = "escalated" // the VEX closure or the acceptance is gone
 		case n.KEV && !o.KEV:
 			ch = "newly-kev"
+		case n.Bucket == BucketUnknown, o.Bucket == BucketUnknown && n.Bucket == BucketDeferred:
+			// a score lost, or a first low score: no change in risk
 		case bucketRank[n.Bucket] > bucketRank[o.Bucket]:
 			ch = "escalated"
 		case bucketRank[n.Bucket] < bucketRank[o.Bucket]:
@@ -137,7 +155,7 @@ func diffScans(oldRows, newRows []priorityRow, oldLabel, newLabel string) diffRe
 // diffAlarming: something new or worse now sits in act-now.
 func diffAlarming(d diffReport) bool {
 	for _, r := range d.Rows {
-		if r.New != nil && r.New.Bucket == BucketActNow && !vexClosed(r.New.VEX) &&
+		if r.New != nil && r.New.Bucket == BucketActNow && !r.New.closed() &&
 			(r.Change == "new" || r.Change == "newly-kev" || r.Change == "escalated") {
 			return true
 		}
@@ -152,6 +170,9 @@ func sideStr(r *priorityRow) string {
 	s := r.Bucket + " " + epssStr(*r)
 	if r.KEV {
 		s += " KEV"
+	}
+	if note := r.closedNote(); note != "" {
+		s += " " + note
 	}
 	return s
 }

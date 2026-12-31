@@ -2127,10 +2127,14 @@ var (
 	epssModel  = ""
 )
 
-func init() {
+func init() { epssDB = embeddedEPSS() }
+
+func embeddedEPSS() map[string]epssEntry {
+	m := make(map[string]epssEntry, len(epssSnapshot))
 	for _, e := range epssSnapshot {
-		epssDB[e.CVE] = e
+		m[e.CVE] = e
 	}
+	return m
 }
 
 var reCVE = regexp.MustCompile(`(?i)\bCVE-(\d{4})-(\d{4,7})\b`)

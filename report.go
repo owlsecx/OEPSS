@@ -45,8 +45,8 @@ type Report struct {
 }
 
 func policyString(p policy) string {
-	return fmt.Sprintf("act=%.3g/pct%.0f urgent=%.3g/pct%.0f sched=%.3g/pct%.0f kev=%v",
-		p.ActEPSS, p.ActPct*100, p.UrgEPSS, p.UrgPct*100, p.SchEPSS, p.SchPct*100, p.KEVActNow)
+	return fmt.Sprintf("act=%.3g/pct%s urgent=%.3g/pct%s sched=%.3g/pct%s kev=%v",
+		p.ActEPSS, pctNum(p.ActPct), p.UrgEPSS, pctNum(p.UrgPct), p.SchEPSS, pctNum(p.SchPct), p.KEVActNow)
 }
 
 func rowDetail(r priorityRow) string {
@@ -76,6 +76,24 @@ func rowDetail(r priorityRow) string {
 	return b.String()
 }
 
+// rowSeverity / rowRemedy: a CVE closed by VEX or accepted needs no remediation.
+func rowSeverity(r priorityRow) string {
+	if r.closed() {
+		return SevInfo
+	}
+	return bucketSeverity(r.Bucket)
+}
+
+func rowRemedy(r priorityRow) string {
+	if vexClosed(r.VEX) {
+		return "Closed by VEX (" + r.VEX + ") — no remediation needed."
+	}
+	if r.Accepted != "" {
+		return "Accepted: " + r.Accepted + "."
+	}
+	return pol.SLA[r.Bucket]
+}
+
 func buildReport(target string, rows []priorityRow) Report {
 	rep := Report{Tool: APPNAME, Version: VERSION, Target: target,
 		Generated:  time.Now().UTC().Format(time.RFC3339),
@@ -89,17 +107,14 @@ func buildReport(target string, rows []priorityRow) Report {
 		rep.Counts[s] = 0
 	}
 	for _, r := range rows {
-		sev := bucketSeverity(r.Bucket)
-		if vexClosed(r.VEX) {
-			sev = SevInfo
-		}
+		sev := rowSeverity(r)
 		rep.Counts[sev]++
 		title := r.CVE + " — " + r.Bucket
 		if r.KEV {
 			title += " (KEV)"
 		}
 		rep.Findings = append(rep.Findings, Finding{ID: r.CVE, Title: title, Severity: sev, Bucket: r.Bucket,
-			Detail: rowDetail(r), Remedy: pol.SLA[r.Bucket], Score: math.Round(r.Risk*100) / 100})
+			Detail: rowDetail(r), Remedy: rowRemedy(r), Score: math.Round(r.Risk*100) / 100})
 	}
 	return rep
 }
@@ -130,7 +145,7 @@ func exportMD(r Report) string {
 		ex.Total, ex.KEV, ex.Ransomware, ex.Expected, ex.PAny*100, ex.Grade)
 	b.WriteString("| CVE | Bucket | EPSS | Percentile | CVSS | Risk | KEV | Reason |\n|---|---|---|---|---|---|---|---|\n")
 	for _, x := range r.Rows {
-		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %.2f | %s | %s |\n", x.CVE, x.Bucket, epssStr(x), pctStr(x), cvssStr(x.CVSS), x.Risk, kevStr(x), x.Reason)
+		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %.2f | %s | %s |\n", x.CVE, x.Bucket, epssStr(x), pctStr(x), cvssStr(x.CVSS), x.Risk, kevStr(x), strings.ReplaceAll(x.Reason, "|", "\\|"))
 	}
 	return b.String()
 }
@@ -143,7 +158,7 @@ func exportJSON(r Report) string {
 func exportCSV(r Report) string {
 	var buf bytes.Buffer
 	w := csv.NewWriter(&buf)
-	w.Write([]string{"cve", "bucket", "severity", "epss", "percentile", "cvss", "risk", "kev", "kev_added", "kev_due", "ransomware", "product", "reason", "occurrences", "sla", "components", "asset", "vex"})
+	w.Write([]string{"cve", "bucket", "severity", "epss", "percentile", "cvss", "risk", "kev", "kev_added", "kev_due", "ransomware", "product", "reason", "occurrences", "sla", "components", "asset", "vex", "accepted"})
 	for _, x := range r.Rows {
 		cv := ""
 		if x.CVSS >= 0 {
@@ -153,9 +168,9 @@ func exportCSV(r Report) string {
 		if x.Known {
 			ep, pc = fmt.Sprintf("%.5f", x.EPSS), fmt.Sprintf("%.5f", x.Percentile)
 		}
-		w.Write([]string{x.CVE, x.Bucket, bucketSeverity(x.Bucket), ep, pc, cv, fmt.Sprintf("%.3f", x.Risk),
+		w.Write([]string{x.CVE, x.Bucket, rowSeverity(x), ep, pc, cv, fmt.Sprintf("%.3f", x.Risk),
 			strconv.FormatBool(x.KEV), x.KEVAdded, x.KEVDue, strconv.FormatBool(x.Ransomware), x.Product, x.Reason,
-			strconv.Itoa(x.Count), pol.SLA[x.Bucket], strings.Join(x.Components, " "), x.Asset, x.VEX})
+			strconv.Itoa(x.Count), rowRemedy(x), strings.Join(x.Components, " "), x.Asset, x.VEX, x.Accepted})
 	}
 	w.Flush()
 	return buf.String()
@@ -288,6 +303,8 @@ func printRows(rows []priorityRow, limit int) {
 		bk := bucketColor(r.Bucket)
 		if vexClosed(r.VEX) {
 			bk = col(r.Bucket+"·vex", DIM)
+		} else if r.Accepted != "" {
+			bk = col(r.Bucket+"·acc", DIM)
 		}
 		row := []string{r.CVE, bk, epssStr(r), pctStr(r), cvssStr(r.CVSS), fmt.Sprintf("%.2f", r.Risk), k}
 		if withComps {
@@ -327,10 +344,13 @@ func printExposure(rows []priorityRow) {
 		fmt.Printf("  %s %5d  %s\n", pad(bucketColor(b), 10), ex.Buckets[b], bar(ex.Buckets[b], max, 36, c))
 	}
 	fmt.Println()
-	unk := ex.Total - ex.Known - ex.VEXClosed
+	unk := ex.Total - ex.Known - ex.VEXClosed - ex.Accepted
 	kv("CVEs", fmt.Sprintf("%d total · %d scored · %d unknown", ex.Total, ex.Known, unk))
 	if ex.VEXClosed > 0 {
 		kv("VEX closed", fmt.Sprintf("%d not affected / resolved — excluded from exposure", ex.VEXClosed))
+	}
+	if ex.Accepted > 0 {
+		kv("Accepted", fmt.Sprintf("%d by --accept — excluded from exposure", ex.Accepted))
 	}
 	kev := fmt.Sprintf("%d listed", ex.KEV)
 	if ex.Ransomware > 0 {
@@ -339,14 +359,14 @@ func printExposure(rows []priorityRow) {
 	kv("CISA KEV", kev)
 	kv("Expected exploited", fmt.Sprintf("%.2f CVEs in the next 30 days (Σ EPSS)", ex.Expected))
 	kv("P(at least one)", fmt.Sprintf("%.1f%%", ex.PAny*100))
-	kv("Exposure grade", gradeColor(ex.Grade)+col(fmt.Sprintf("  (score %d/100)", ex.Score), DIM))
+	kv("Exposure grade", gradeColor(ex.Grade)+col("  ("+ex.scoreStr()+")", DIM))
 	if unk > 0 {
 		warnMsg(fmt.Sprintf("%d CVE(s) have no score in the loaded data — try --fetch (live FIRST API) or --update.", unk))
 	}
 	// act-now first steps
 	var top []string
 	for _, r := range rows {
-		if r.Bucket == BucketActNow && !vexClosed(r.VEX) && len(top) < 5 {
+		if r.Bucket == BucketActNow && !r.closed() && len(top) < 5 {
 			top = append(top, r.CVE)
 		}
 	}

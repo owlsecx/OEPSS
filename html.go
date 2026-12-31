@@ -60,12 +60,12 @@ footer{color:var(--muted);font-size:12px;margin-top:20px}
 		fmt.Fprintf(&b, `<div class="tile"><div class="k">%s</div><div class="v">%s</div><div class="s">%s</div></div>`, k, v, s)
 	}
 	b.WriteString(`<section class="tiles">`)
-	tile("CVEs", strconv.Itoa(ex.Total), fmt.Sprintf("%d scored · %d VEX-closed", ex.Known, ex.VEXClosed))
+	tile("CVEs", strconv.Itoa(ex.Total), fmt.Sprintf("%d scored · %d VEX-closed · %d accepted", ex.Known, ex.VEXClosed, ex.Accepted))
 	tile("Act now", strconv.Itoa(ex.Buckets[BucketActNow]), fmt.Sprintf("%d urgent · %d scheduled", ex.Buckets[BucketUrgent], ex.Buckets[BucketScheduled]))
 	tile("CISA KEV", strconv.Itoa(ex.KEV), fmt.Sprintf("%d used by ransomware", ex.Ransomware))
 	tile("Expected exploited", fmt.Sprintf("%.2f", ex.Expected), "CVEs in 30 days (Σ EPSS)")
 	tile("P(at least one)", fmt.Sprintf("%.1f%%", ex.PAny*100), "1 − Π(1 − EPSS)")
-	tile("Exposure grade", e(ex.Grade), fmt.Sprintf("score %d/100", ex.Score))
+	tile("Exposure grade", e(ex.Grade), ex.scoreStr())
 	b.WriteString("</section>\n<section class=\"charts\">")
 
 	bars := func(title string, labels []string, vals []int, colors []string, dots bool) {
@@ -122,7 +122,7 @@ footer{color:var(--muted);font-size:12px;margin-top:20px}
 	b.WriteString(`</select></div><div class="tablewrap"><table id="t"><thead><tr><th data-k="s">CVE</th><th data-k="r">Bucket</th><th data-k="n">EPSS</th><th data-k="n">Pctl</th><th data-k="n">CVSS</th><th data-k="n">Risk</th><th data-k="s">KEV</th><th data-k="s">Components</th><th data-k="s">Asset</th><th data-k="s">Why</th></tr></thead><tbody>`)
 	for _, x := range r.Rows {
 		cls := ""
-		if vexClosed(x.VEX) {
+		if x.closed() {
 			cls = ` class="closed"`
 		}
 		kev := ""
@@ -133,8 +133,8 @@ footer{color:var(--muted);font-size:12px;margin-top:20px}
 			}
 		}
 		bk := x.Bucket
-		if vexClosed(x.VEX) {
-			bk += " (VEX " + x.VEX + ")"
+		if note := x.closedNote(); note != "" {
+			bk += " (" + note + ")"
 		}
 		fmt.Fprintf(&b, `<tr%s data-b="%s"><td><a href="https://nvd.nist.gov/vuln/detail/%s" rel="noopener">%s</a></td><td data-v="%d"><span class="chip"><span class="dot" style="background:%s"></span>%s</span></td><td class="n">%s</td><td class="n">%s</td><td class="n">%s</td><td class="n">%.2f</td><td>%s</td><td>%s</td><td>%s</td><td class="why">%s</td></tr>`,
 			cls, x.Bucket, x.CVE, x.CVE, bucketRank[x.Bucket], bucketHex[x.Bucket], e(bk), epssStr(x), pctStr(x), cvssStr(x.CVSS), x.Risk,

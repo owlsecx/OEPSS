@@ -124,6 +124,7 @@ var owlHelpMenu = []owlHelpItem{
 	{"16", "Export last result: choose txt, md, json, csv, sarif or html and an output file (blank = print to screen)."},
 	{"17", "Run demo: prioritises a synthetic scanner export."},
 	{"18", "Self-test: the engine regression suite."},
+	{"19", "Accepted CVEs: load a JSON list of CVEs you decided to live with, each with a reason and an end date. They stay listed but leave the exposure figures. - clears the list."},
 }
 
 var owlHelpTips = []owlHelpItem{

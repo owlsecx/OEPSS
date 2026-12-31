@@ -78,6 +78,7 @@ func extractCycloneDX(doc map[string]any) []cveInput {
 		addComps([]any{md["component"]})
 	}
 	var sets [][]cveInput
+	open := map[string]bool{} // CVEs with at least one entry not closed by VEX
 	vulns, _ := doc["vulnerabilities"].([]any)
 	for _, x := range vulns {
 		v, ok := x.(map[string]any)
@@ -105,7 +106,7 @@ func extractCycloneDX(doc map[string]any) []cveInput {
 		for _, r := range ratings {
 			if rm, ok := r.(map[string]any); ok {
 				if f, ok := rm["score"].(float64); ok && f >= 0 && f <= 10 && f > score &&
-					strings.Contains(strings.ToUpper(str(rm["method"])+"CVSS"), "CVSS") {
+					(str(rm["method"]) == "" || strings.Contains(strings.ToUpper(str(rm["method"])), "CVSS")) {
 					score = f
 				}
 			}
@@ -128,10 +129,20 @@ func extractCycloneDX(doc map[string]any) []cveInput {
 		var set []cveInput
 		for _, c := range ids {
 			set = append(set, cveInput{CVE: c, CVSS: score, Count: 1, Comps: affected, VEX: state})
+			if !vexClosed(state) {
+				open[c] = true
+			}
 		}
 		sets = append(sets, set)
 	}
-	return mergeInputs(sets...)
+	out := mergeInputs(sets...)
+	for i := range out {
+		// closed for one component but still open for another: stays open
+		if open[out[i].CVE] && vexClosed(out[i].VEX) {
+			out[i].VEX = ""
+		}
+	}
+	return out
 }
 
 // extractSPDX maps CVE ids found anywhere inside a package (externalRefs of

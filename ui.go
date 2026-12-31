@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"strings"
@@ -27,6 +28,10 @@ const (
 
 var noColor = os.Getenv("NO_COLOR") != "" || !isatty()
 
+// msgW receives the notices below: stdout in the menu and in screen reports,
+// stderr while the command line loads data, so exports on stdout stay clean.
+var msgW io.Writer = os.Stdout
+
 func isatty() bool { fi, _ := os.Stdout.Stat(); return (fi.Mode() & os.ModeCharDevice) != 0 }
 
 func col(s string, c ...string) string {
@@ -40,13 +45,13 @@ func clear() { fmt.Print("\033[H\033[2J") }
 
 func rule() { fmt.Println(col(strings.Repeat("─", 66), CY)) }
 
-func okMsg(s string) { fmt.Println("  " + col("[✔] ", GRN+B) + col(s, W)) }
+func okMsg(s string) { fmt.Fprintln(msgW, "  "+col("[✔] ", GRN+B)+col(s, W)) }
 
-func errMsg(s string) { fmt.Println("  " + col("[✘] ", R+B) + col(s, R)) }
+func errMsg(s string) { fmt.Fprintln(msgW, "  "+col("[✘] ", R+B)+col(s, R)) }
 
-func warnMsg(s string) { fmt.Println("  " + col("[!] ", OR+B) + col(s, YLW)) }
+func warnMsg(s string) { fmt.Fprintln(msgW, "  "+col("[!] ", OR+B)+col(s, YLW)) }
 
-func info(s string) { fmt.Println("  " + col("[*] ", CY) + col(s, DIM+W)) }
+func info(s string) { fmt.Fprintln(msgW, "  "+col("[*] ", CY)+col(s, DIM+W)) }
 
 func kv(k, v string) { fmt.Println("  " + col("│  ", CY) + col(pad(k+":", 20), DIM) + col(v, W)) }
 

@@ -34,18 +34,18 @@ var (
 // space separated; # comments). Patterns are case-insensitive globs.
 func parseAssets(text string) ([]assetRule, error) {
 	var out []assetRule
-	for i, ln := range strings.Split(text, "\n") {
+	for i, ln := range strings.Split(strings.TrimPrefix(text, "\ufeff"), "\n") {
 		if j := strings.Index(ln, "#"); j >= 0 {
 			ln = ln[:j]
 		}
-		f := strings.FieldsFunc(ln, func(r rune) bool { return r == ',' || r == '\t' || r == ' ' || r == ';' })
+		f := strings.FieldsFunc(ln, func(r rune) bool { return r == ',' || r == '\t' || r == ' ' || r == ';' || r == '\r' })
 		if len(f) == 0 {
 			continue
 		}
 		if len(f) < 2 {
 			return nil, fmt.Errorf("assets line %d: want PATTERN,CRITICALITY[,EXPOSURE]", i+1)
 		}
-		if i == 0 && strings.EqualFold(f[0], "pattern") {
+		if strings.EqualFold(f[0], "pattern") && (i == 0 || strings.EqualFold(f[1], "criticality")) {
 			continue // header row
 		}
 		r := assetRule{pattern: strings.ToLower(f[0]), crit: strings.ToLower(f[1]), expo: "internal"}
@@ -80,6 +80,13 @@ func loadAssets(path string) (int, error) {
 	return len(rules), nil
 }
 
+// globMatch is filepath.Match with "*" also crossing "/", because image names
+// and package groups contain slashes (ghcr.io/acme/app, org.apache/log4j).
+func globMatch(pattern, s string) bool {
+	ok, _ := filepath.Match(strings.ReplaceAll(pattern, "/", "\x1f"), strings.ReplaceAll(s, "/", "\x1f"))
+	return ok
+}
+
 // matchAsset returns the most severe rule matching any of the row's tokens
 // or components (a component also matches by its bare name, without @version).
 func matchAsset(r priorityRow) (assetRule, string, bool) {
@@ -98,7 +105,7 @@ func matchAsset(r priorityRow) (assetRule, string, bool) {
 	who, found := "", false
 	for _, ar := range assetRules {
 		for _, c := range cands {
-			if ok, _ := filepath.Match(ar.pattern, c); !ok {
+			if !globMatch(ar.pattern, c) {
 				continue
 			}
 			if !found || ar.adj > best.adj || ar.adj == best.adj && ar.weight > best.weight {

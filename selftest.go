@@ -38,6 +38,11 @@ func runDemo() Report {
 }
 
 func runSelfTest() int {
+	// always test the engine on the embedded data and the default policy,
+	// whatever the user has loaded or changed
+	ep, kv, po, as, ac := epssDB, kevDB, pol, assetRules, acceptedCVEs
+	defer func() { epssDB, kevDB, pol, assetRules, acceptedCVEs = ep, kv, po, as, ac }()
+	epssDB, kevDB, pol, assetRules, acceptedCVEs = embeddedEPSS(), embeddedKEV(), defaultPolicy(), nil, nil
 	var rows [][]string
 	fail, total := 0, 0
 	check := func(name, expect, got string, ok bool) {
@@ -159,6 +164,13 @@ func selfTestExtras(check func(name, expect, got string, ok bool)) {
 	tj, _ := extractJSON([]byte(`{"Results":[{"Target":"app:1.2","Vulnerabilities":[{"VulnerabilityID":"CVE-2021-44228","PkgName":"log4j-core","InstalledVersion":"2.14.1"}]}]}`))
 	check("Trivy package + target", "log4j-core@2.14.1, app:1.2", fmt.Sprint(tj), len(tj) == 1 && len(tj[0].Comps) == 1 &&
 		tj[0].Comps[0] == "log4j-core@2.14.1" && len(tj[0].Tokens) == 1 && tj[0].Tokens[0] == "app:1.2")
+
+	nx, ok := extractXML([]byte(`<NessusClientData_v2><Report><ReportHost name="web-01"><ReportItem><cve>CVE-2021-44228</cve><cve>CVE-2021-45046</cve><cvss3_base_score>10.0</cvss3_base_score><cvss_base_score>9.3</cvss_base_score></ReportItem></ReportHost></Report></NessusClientData_v2>`))
+	check("Nessus XML", "2 CVEs · 10 · web-01", fmt.Sprintf("%d", len(nx)), ok && len(nx) == 2 && nx[0].CVSS == 10 && nx[0].Comps[0] == "web-01")
+	acceptedCVEs = map[string]acceptEntry{"CVE-2021-44228": {CVE: "CVE-2021-44228", Reason: "test"}}
+	ax := computeExposure(prioritize(nx, "priority"))
+	acceptedCVEs = nil
+	check("accepted CVE leaves exposure", "1 accepted", fmt.Sprintf("%d accepted", ax.Accepted), ax.Accepted == 1 && ax.KEV == 1)
 
 	// asset context: a deferred CVE on a critical internet host moves up 2
 	saved := assetRules
